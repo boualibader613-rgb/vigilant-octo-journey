@@ -1,0 +1,61 @@
+name: "Remote Development Session"
+
+on:
+  workflow_dispatch:
+    inputs:
+      country:
+        description: "Select Country"
+        required: true
+        default: "US"
+        options:
+        - "US"
+        - "EU"
+        - "ASIA"
+
+jobs:
+  remote-session:
+    runs-on: ${{ fromJSON('{"US":"windows-latest","EU":"windows-latest","ASIA":"windows-latest"}')[inputs.country] }}
+    timeout-minutes: 360
+    
+    steps:
+    - name: Enable Remote Access
+      shell: powershell
+      run: |
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        Restart-Service TermService -Force
+
+    - name: Create Session User
+      shell: powershell
+      run: |
+        $password = "Session@123"
+        $sec = ConvertTo-SecureString $password -AsPlainText -Force
+        New-LocalUser -Name "RemoteUser" -Password $sec -AccountNeverExpires
+        Add-LocalGroupMember -Group "Administrators" -Member "RemoteUser"
+        Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RemoteUser"
+
+    - name: Setup Secure Connection
+      shell: powershell
+      run: |
+        curl -fsSL https://tailscale.com/install.sh | sh
+        & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=session-${{ github.run_id }}
+        $ip = (& "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4).Trim()
+        echo "RDP_IP=$ip" >> $env:GITHUB_ENV
+
+    - name: Show Connection Info
+      shell: powershell
+      run: |
+        Write-Host "=== REMOTE SESSION ==="
+        Write-Host "IP: $env:RDP_IP"
+        Write-Host "User: RemoteUser"
+        Write-Host "Password: Session@123"
+        Write-Host "Country: ${{ github.event.inputs.country }}"
+        Write-Host "======================"
+
+    - name: Maintain Session
+      shell: powershell
+      run: |
+        for ($i = 1; $i -le 48; $i++) {
+            Write-Host "Session active... ($i/48)"
+            Start-Sleep -Seconds 300
+        }
